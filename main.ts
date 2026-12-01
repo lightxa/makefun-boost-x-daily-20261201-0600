@@ -1,80 +1,100 @@
-// Entry program for the make.fun bounty "Boost make.fun's newest posts on X",
-// round boost-x-daily-20261201-0600 (Node 22, standard library only).
+// Hand-in program for the make.fun bounty boost-x-daily-20261201-0600,
+// "Boost make.fun's newest posts on X" (Node 22, standard library only).
 //
-// What the entry is: four quote posts on X from the @ineasybv account, each
-// one answering a different recent post by @makefunai. Their addresses are
-// listed in POSTS.json beside this file. Nothing this program prints or
-// writes is scored; the house reads POSTS.json from the repository itself.
-// The program exists so the list reaches the grader in a known-good shape:
-// it checks the file once, then copies it unchanged into the output folder.
+// The entry itself lives on X: four quote posts from @ineasybv, each one
+// answering a different fresh post by @makefunai (a $25,000 watermelon
+// game, a $69K month, a $1M ARR, and the best game on the board). This
+// repository only carries their addresses, in POSTS.json, and this program
+// is the courier: it reads that list, sanity-checks every address, and
+// drops an untouched copy into the output directory the grader expects.
+// Scores come from the posts on X, never from anything printed here.
 //
-// Directory settings (the grader's container mounts the repository at /bot
-// and expects results under /output; both can be overridden for local runs):
-//   MAKEFUN_BOT_DIR     where POSTS.json is read from  (default /bot)
-//   MAKEFUN_OUTPUT_DIR  where POSTS.json is written to (default /output)
+// Where things live can be overridden through the environment, which is
+// how the program is exercised outside the grader's container:
+//   MAKEFUN_BOT_DIR     folder holding POSTS.json (default: /bot)
+//   MAKEFUN_OUTPUT_DIR  folder receiving the copy (default: /output)
 //
-// Try it locally:
-//   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
+// Local trial:
+//   MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import fs from "node:fs";
+import path from "node:path";
 
-const POSTS_FILE = 'POSTS.json';
-const MIN_POSTS = 1;
-const MAX_POSTS = 4;
+const LIST_NAME = "POSTS.json";
+const SOURCE_FALLBACK = "/bot";
+const TARGET_FALLBACK = "/output";
+const FEWEST_POSTS = 1;
+const MOST_POSTS = 4;
 
-const repoDir = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+// An address counts only when it has the exact shape X's Share button
+// produces: the x.com host, a handle, the word "status", and the numeric
+// id of the post. Anything looser would let a malformed list through.
+const ADDRESS_SHAPE = /^https:\/\/x\.com\/[A-Za-z0-9_]+\/status\/[0-9]+$/;
 
-// Reads POSTS.json at `path` and returns its raw bytes once the content has
-// passed validation, so the copy step below moves exactly what was checked.
-// Throws an Error with a plain-language reason when the file is malformed.
-function loadCheckedBytes(path: string): Buffer {
-  const raw = readFileSync(path);
-
-  let doc: unknown;
-  try {
-    doc = JSON.parse(raw.toString('utf8'));
-  } catch {
-    throw new Error(`${POSTS_FILE} is not valid JSON`);
+function checkAddress(value: unknown, position: number): string {
+  if (typeof value !== "string") {
+    throw new Error(`post number ${position} is not a text address`);
   }
-
-  if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) {
-    throw new Error(`${POSTS_FILE} must hold a JSON object like {"posts": [...]}`);
+  if (!ADDRESS_SHAPE.test(value)) {
+    throw new Error(`post number ${position} is not an X post address: ${value}`);
   }
-
-  const list = (doc as { posts?: unknown }).posts;
-  if (!Array.isArray(list)) {
-    throw new Error(`${POSTS_FILE} needs a "posts" array of post addresses`);
-  }
-  if (list.length < MIN_POSTS || list.length > MAX_POSTS) {
-    throw new Error(
-      `${POSTS_FILE} must list ${MIN_POSTS} to ${MAX_POSTS} posts, but lists ${list.length}`,
-    );
-  }
-  for (const item of list) {
-    if (typeof item !== 'string' || item.length === 0) {
-      throw new Error(`${POSTS_FILE} entries must all be non-empty address strings`);
-    }
-  }
-
-  return raw;
+  return value;
 }
 
-// Copies the validated bytes of POSTS.json into the output directory,
-// creating that directory first when it does not exist yet. Writing the
-// buffer that validation already read keeps the output byte for byte equal
-// to the repository file, with no re-encoding in between.
-function deliverPosts(): void {
-  const bytes = loadCheckedBytes(join(repoDir, POSTS_FILE));
-  mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, POSTS_FILE), bytes);
+// Loads POSTS.json from the source folder and returns both its parsed
+// addresses and its exact original bytes. Handing back the bytes matters:
+// the copy delivered later must be the file as committed, character for
+// character, not a re-serialised rendering of it.
+function loadList(sourceDir: string): { addresses: string[]; bytes: Buffer } {
+  const filePath = path.join(sourceDir, LIST_NAME);
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(filePath);
+  } catch {
+    throw new Error(`${LIST_NAME} could not be read from ${sourceDir}`);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new Error(`${LIST_NAME} does not parse as JSON`);
+  }
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${LIST_NAME} must be a JSON object with a posts field`);
+  }
+
+  const rawList = (parsed as { posts?: unknown }).posts;
+  if (!Array.isArray(rawList)) {
+    throw new Error(`${LIST_NAME} is missing its posts array`);
+  }
+  if (rawList.length < FEWEST_POSTS || rawList.length > MOST_POSTS) {
+    throw new Error(
+      `${LIST_NAME} holds ${rawList.length} posts; the bounty takes ${FEWEST_POSTS} to ${MOST_POSTS}`,
+    );
+  }
+
+  const addresses = rawList.map((entry, index) => checkAddress(entry, index + 1));
+  if (new Set(addresses).size !== addresses.length) {
+    throw new Error(`${LIST_NAME} names the same post twice`);
+  }
+  return { addresses, bytes };
+}
+
+// Resolves the two folders, validates the list, then delivers the copy.
+function run(): void {
+  const sourceDir = process.env.MAKEFUN_BOT_DIR ?? SOURCE_FALLBACK;
+  const targetDir = process.env.MAKEFUN_OUTPUT_DIR ?? TARGET_FALLBACK;
+  const { bytes } = loadList(sourceDir);
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(path.join(targetDir, LIST_NAME), bytes);
 }
 
 try {
-  deliverPosts();
-} catch (err) {
-  const reason = err instanceof Error ? err.message : String(err);
-  console.error(`boost-x-daily-20261201-0600 entry failed: ${reason}`);
+  run();
+} catch (problem) {
+  const message = problem instanceof Error ? problem.message : String(problem);
+  console.error(`boost-x-daily-20261201-0600 hand-in failed: ${message}`);
   process.exit(1);
 }
